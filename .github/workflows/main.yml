@@ -12,32 +12,14 @@ permissions:
   contents: write
 
 jobs:
-  go-version:
-    runs-on: ubuntu-24.04
-    outputs:
-      version: ${{ steps.calculate.outputs.GO_VERSION }}
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.ref }}
-          fetch-depth: 1
-
-      - name: Calculate Go version
-        id: calculate
-        working-directory: server
-        run: echo "GO_VERSION=$(cat .go-version)" >> "$GITHUB_OUTPUT"
-
   build:
-    needs: go-version
     runs-on: ubuntu-24.04
-    container: mattermost/mattermost-build-server:${{ needs.go-version.outputs.version }}
     defaults:
       run:
         working-directory: server
     env:
       BUILD_NUMBER: ${{ inputs.ref }}
-      FIPS_ENABLED: false
+      FIPS_ENABLED: "false"
 
     steps:
       - name: Checkout branch
@@ -46,18 +28,22 @@ jobs:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
 
-      - name: Setup Node
-        uses: actions/setup-node@v5
-        with:
-          node-version-file: ".nvmrc"
-          cache: "npm"
-          cache-dependency-path: "webapp/package-lock.json"
+      - name: Build environment
+        working-directory: .
+        run: docker build -t pasj-buildenv - < server/build/Dockerfile.buildenv
 
       - name: Build Mattermost
+        working-directory: .
         run: |
-          make config-reset
-          make build-cmd
-          make package-linux-amd64
+          docker run --rm \
+            -e BUILD_NUMBER -e FIPS_ENABLED \
+            -v "$GITHUB_WORKSPACE:/mattermost" \
+            -w /mattermost/server \
+            pasj-buildenv bash -euc '
+              make config-reset
+              make build-cmd
+              make package-linux-amd64
+            '
 
       - name: Rename artifact
         working-directory: .
